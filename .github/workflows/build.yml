@@ -20,8 +20,11 @@ jobs:
   build-and-release:
     runs-on: windows-latest
     steps:
-      - name: Checkout source
+      - name: Checkout selected source branch
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
 
       - name: Validate release version
         shell: pwsh
@@ -30,8 +33,10 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG.Trim()
           if ($tag -notmatch '^v[0-9A-Za-z._-]+$') {
-            throw "版本号格式不正确，请使用例如 v1.0.0"
+            throw "版本号格式不正确，请使用例如 v11.1.0"
           }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SOURCE_COMMIT=$env:GITHUB_SHA" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
@@ -41,6 +46,7 @@ jobs:
       - name: Publish Windows x64 single-file EXE
         shell: pwsh
         run: |
+          if (Test-Path "publish") { Remove-Item "publish" -Recurse -Force }
           dotnet publish ezScreenShot.csproj `
             -c Release `
             -r win-x64 `
@@ -57,12 +63,22 @@ jobs:
           }
           Get-Item "publish/ezScreenShot.exe" | Select-Object Name, Length
 
-      - name: Create or update GitHub Release
+      - name: Move release tag to the exact source commit being built
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f $env:RELEASE_TAG $env:GITHUB_SHA
+          git push origin "refs/tags/$env:RELEASE_TAG" --force
+
+      - name: Create or update GitHub Release with the newly built EXE
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag }}
           name: ${{ inputs.release_name != '' && inputs.release_name || inputs.release_tag }}
-          target_commitish: ${{ github.ref_name }}
           generate_release_notes: true
           files: publish/ezScreenShot.exe
+          overwrite_files: true
           fail_on_unmatched_files: true
