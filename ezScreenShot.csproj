@@ -8,9 +8,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>ezScreenShot.ico</ApplicationIcon>
     <AssemblyName>ezScreenShot</AssemblyName>
-    <Version>11.1.0</Version>
-    <AssemblyVersion>11.1.0.0</AssemblyVersion>
-    <FileVersion>11.1.0.0</FileVersion>
+    <Version>11.2.0</Version>
+    <AssemblyVersion>11.2.0.0</AssemblyVersion>
+    <FileVersion>11.2.0.0</FileVersion>
     <RootNamespace>DeviceCheckScreenshot</RootNamespace>
     <DebugType>None</DebugType>
     <DebugSymbols>false</DebugSymbols>
