@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Drawing.Imaging;
 using System.Text.Json;
 using System.Windows.Forms;
@@ -26,6 +26,9 @@ internal sealed class Settings
     public uint HotkeyModifiers { get; set; } = 6;
     public uint HotkeyVirtualKey { get; set; } = 70;
     public string HotkeyDisplay { get; set; } = "Ctrl + Shift + F";
+    public uint TemporaryHotkeyModifiers { get; set; } = 3;
+    public uint TemporaryHotkeyVirtualKey { get; set; } = 70;
+    public string TemporaryHotkeyDisplay { get; set; } = "Ctrl + Alt + F";
     public int RegionX { get; set; }
     public int RegionY { get; set; }
     public int RegionWidth { get; set; }
@@ -71,13 +74,14 @@ internal sealed class App : ApplicationContext
 
     public App()
     {
-        hw = new HotkeyWindow(Capture);
+        hw = new HotkeyWindow(CaptureFixedRegion, CaptureTemporaryRegion);
 
         var m = new ContextMenuStrip();
         m.Items.Add("选择/更改截图区域…", null, (_, _) => ChooseRegion());
         m.Items.Add("选择/更改保存文件夹…", null, (_, _) => ChooseFolder());
         m.Items.Add("打开保存文件夹", null, (_, _) => OpenFolder());
-        m.Items.Add("自定义快捷键…", null, (_, _) => ChangeHotkey());
+        m.Items.Add("固定区域截图快捷键…", null, (_, _) => ChangeHotkey(false));
+        m.Items.Add("临时框选截图快捷键…", null, (_, _) => ChangeHotkey(true));
         m.Items.Add("软件使用说明", null, (_, _) => ShowUsage());
         m.Items.Add("软件授权…", null, (_, _) =>
         {
@@ -99,7 +103,9 @@ internal sealed class App : ApplicationContext
         bool folder = EnsureFolder();
         bool region = EnsureRegion();
         bool key = Native.RegisterHotKey(hw.Handle, 0xD001, s.HotkeyModifiers, s.HotkeyVirtualKey);
-        string msg = key ? $"快捷键：{s.HotkeyDisplay}" : "快捷键注册失败，可能已被占用。";
+        bool temporaryKey = Native.RegisterHotKey(hw.Handle, 0xD002, s.TemporaryHotkeyModifiers, s.TemporaryHotkeyVirtualKey);
+        string msg = key ? $"固定区域截图：{s.HotkeyDisplay}" : "固定区域截图快捷键注册失败，可能已被占用。";
+        msg += temporaryKey ? $"\n临时框选截图：{s.TemporaryHotkeyDisplay}" : "\n临时框选截图快捷键注册失败，可能已被占用。";
         if (!folder) msg += "\n请右键托盘图标选择保存目录。";
         if (!region) msg += "\n请右键托盘图标选择截图区域。";
         tray.ShowBalloonTip(3500, "ezScreenShot 已启动", msg, ToolTipIcon.Info);
@@ -108,33 +114,57 @@ internal sealed class App : ApplicationContext
     void ShowUsage()
     {
         MessageBox.Show(
-            $"截图：{s.HotkeyDisplay}\\r\\n" +
-            "重新选择截图区域：右击托盘图标 → 选择/更改截图区域\\r\\n" +
-            "更改保存目录：右击托盘图标 → 选择/更改保存文件夹\\r\\n" +
-            "修改快捷键：右击托盘图标 → 自定义快捷键\\r\\n" +
-            "保存截图：输入文件名后按回车；同名文件自动覆盖。",
+            $"固定区域截图：{s.HotkeyDisplay}{Environment.NewLine}" +
+            $"临时框选截图：{s.TemporaryHotkeyDisplay}{Environment.NewLine}" +
+            $"重新选择固定截图区域：右击托盘图标 → 选择/更改截图区域{Environment.NewLine}" +
+            $"更改保存目录：右击托盘图标 → 选择/更改保存文件夹{Environment.NewLine}" +
+            $"设置两套快捷键：右击托盘图标 → 对应快捷键设置{Environment.NewLine}" +
+            "截图后输入文件名并按回车保存；同名文件自动覆盖。",
             "ezScreenShot 使用说明", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
-    void ChangeHotkey()
+    void ChangeHotkey(bool temporary)
     {
-        using var dialog = new HotkeyDialog(s.HotkeyModifiers, s.HotkeyVirtualKey);
+        uint oldModifiers = temporary ? s.TemporaryHotkeyModifiers : s.HotkeyModifiers;
+        uint oldKey = temporary ? s.TemporaryHotkeyVirtualKey : s.HotkeyVirtualKey;
+        using var dialog = new HotkeyDialog(oldModifiers, oldKey,
+            temporary ? "设置临时框选截图快捷键" : "设置固定区域截图快捷键");
         if (dialog.ShowDialog() != DialogResult.OK) return;
 
-        Native.UnregisterHotKey(hw.Handle, 0xD001);
-        if (!Native.RegisterHotKey(hw.Handle, 0xD001, dialog.Modifiers, dialog.VirtualKey))
+        int id = temporary ? 0xD002 : 0xD001;
+        int otherId = temporary ? 0xD001 : 0xD002;
+        uint otherModifiers = temporary ? s.HotkeyModifiers : s.TemporaryHotkeyModifiers;
+        uint otherKey = temporary ? s.HotkeyVirtualKey : s.TemporaryHotkeyVirtualKey;
+        if (dialog.Modifiers == otherModifiers && dialog.VirtualKey == otherKey)
         {
-            Native.RegisterHotKey(hw.Handle, 0xD001, s.HotkeyModifiers, s.HotkeyVirtualKey);
+            MessageBox.Show("两套功能不能使用相同的快捷键，请重新设置。", "快捷键冲突",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        Native.UnregisterHotKey(hw.Handle, id);
+        if (!Native.RegisterHotKey(hw.Handle, id, dialog.Modifiers, dialog.VirtualKey))
+        {
+            Native.RegisterHotKey(hw.Handle, id, oldModifiers, oldKey);
             MessageBox.Show("这个快捷键无法注册，可能已被其他软件占用。原快捷键保持不变。",
                 "快捷键设置失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        s.HotkeyModifiers = dialog.Modifiers;
-        s.HotkeyVirtualKey = dialog.VirtualKey;
-        s.HotkeyDisplay = dialog.DisplayText;
+        if (temporary)
+        {
+            s.TemporaryHotkeyModifiers = dialog.Modifiers;
+            s.TemporaryHotkeyVirtualKey = dialog.VirtualKey;
+            s.TemporaryHotkeyDisplay = dialog.DisplayText;
+        }
+        else
+        {
+            s.HotkeyModifiers = dialog.Modifiers;
+            s.HotkeyVirtualKey = dialog.VirtualKey;
+            s.HotkeyDisplay = dialog.DisplayText;
+        }
         s.Save();
-        MessageBox.Show($"快捷键已更新：{s.HotkeyDisplay}", "ezScreenShot",
+        MessageBox.Show($"快捷键已更新：{dialog.DisplayText}", "ezScreenShot",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
@@ -193,16 +223,36 @@ internal sealed class App : ApplicationContext
         return true;
     }
 
-    void Capture()
+    void CaptureFixedRegion() => CaptureUsingRegion(s.CaptureRegion);
+
+    void CaptureTemporaryRegion()
     {
         if (busy) return;
         busy = true;
         try
         {
-            if (string.IsNullOrWhiteSpace(s.OutputFolder) && !EnsureFolder()) return;
-            if (!EnsureRegion()) return;
+            using var selector = new RegionSelector(false);
+            if (selector.ShowDialog() != DialogResult.OK || selector.SelectedRegion is null) return;
+            CaptureUsingRegion(selector.SelectedRegion, alreadyBusy: true);
+        }
+        finally { busy = false; }
+    }
 
-            Rectangle r = s.CaptureRegion!.Value;
+    void CaptureUsingRegion(Rectangle? selectedRegion, bool alreadyBusy = false)
+    {
+        if (busy && !alreadyBusy) return;
+        busy = true;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(s.OutputFolder) && !EnsureFolder()) return;
+            if (selectedRegion is null)
+            {
+                if (!EnsureRegion()) return;
+                selectedRegion = s.CaptureRegion;
+            }
+            if (selectedRegion is null) return;
+
+            Rectangle r = selectedRegion.Value;
             using var bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
                 g.CopyFromScreen(r.Left, r.Top, 0, 0, r.Size, CopyPixelOperation.SourceCopy);
@@ -223,7 +273,6 @@ internal sealed class App : ApplicationContext
             string dest = Path.Combine(s.OutputFolder, name + ".png");
             using var fs = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
             bmp.Save(fs, ImageFormat.Png);
-            // 按要求：截图保存成功后不显示右下角通知。
         }
         catch (Exception e)
         {
@@ -247,6 +296,7 @@ internal sealed class App : ApplicationContext
     protected override void ExitThreadCore()
     {
         Native.UnregisterHotKey(hw.Handle, 0xD001);
+        Native.UnregisterHotKey(hw.Handle, 0xD002);
         hw.Dispose();
         tray.Visible = false;
         tray.Dispose();
@@ -263,9 +313,12 @@ internal sealed class HotkeyDialog : Form
     public uint VirtualKey => virtualKey;
     public string DisplayText { get; private set; } = "";
 
-    public HotkeyDialog(uint currentModifiers, uint currentVirtualKey)
+    public HotkeyDialog(uint currentModifiers, uint currentVirtualKey, string title)
     {
-        Text = "自定义截图快捷键";
+        // 先载入当前快捷键，避免打开设置窗口后未按新键就保存时状态为空。
+        modifiers = currentModifiers;
+        virtualKey = currentVirtualKey;
+        Text = title;
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -286,7 +339,7 @@ internal sealed class HotkeyDialog : Form
         {
             if (virtualKey == 0 || (modifiers & 0x0F) == 0)
             {
-                MessageBox.Show("请设置至少包含 Ctrl、Alt、Shift 或 Win 的组合快捷键。");
+                MessageBox.Show("请设置至少包含 Ctrl、Alt 或 Shift 的组合快捷键。");
                 return;
             }
             DisplayText = Format(modifiers, virtualKey);
@@ -323,14 +376,16 @@ internal sealed class HotkeyDialog : Form
 
 internal sealed class RegionSelector : Form
 {
+    readonly bool rememberRegion;
     Point start;
     Point current;
     bool dragging;
 
     public Rectangle? SelectedRegion { get; private set; }
 
-    public RegionSelector()
+    public RegionSelector(bool remember = true)
     {
+        rememberRegion = remember;
         Rectangle virtualScreen = SystemInformation.VirtualScreen;
         Bounds = virtualScreen;
         StartPosition = FormStartPosition.Manual;
@@ -404,7 +459,9 @@ internal sealed class RegionSelector : Form
         using var hintFont = new Font("Microsoft YaHei UI", 10);
         using var white = new SolidBrush(Color.White);
         e.Graphics.DrawString("拖动鼠标框选需要截取的区域", titleFont, white, 24, 22);
-        e.Graphics.DrawString("松开鼠标确认；按 Esc 取消。此区域会被记住，以后无需重复框选。", hintFont, white, 26, 58);
+        e.Graphics.DrawString(rememberRegion
+            ? "松开鼠标确认；按 Esc 取消。此区域会被记住，以后无需重复框选。"
+            : "松开鼠标确认；按 Esc 取消。本次截图临时使用此区域，不会更改固定截图区域。", hintFont, white, 26, 58);
 
         if (dragging)
         {
@@ -454,12 +511,22 @@ internal sealed class NameDialog : Form
 
 internal sealed class HotkeyWindow : NativeWindow, IDisposable
 {
-    readonly Action cb;
-    public HotkeyWindow(Action a) { cb = a; CreateHandle(new CreateParams()); }
+    readonly Action fixedCapture;
+    readonly Action temporaryCapture;
+    public HotkeyWindow(Action fixedAction, Action temporaryAction)
+    {
+        fixedCapture = fixedAction;
+        temporaryCapture = temporaryAction;
+        CreateHandle(new CreateParams());
+    }
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x0312 && m.WParam == (IntPtr)0xD001) cb();
+        if (m.Msg == 0x0312)
+        {
+            if (m.WParam == (IntPtr)0xD001) fixedCapture();
+            else if (m.WParam == (IntPtr)0xD002) temporaryCapture();
+        }
         base.WndProc(ref m);
     }
 
