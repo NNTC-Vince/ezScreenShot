@@ -77,15 +77,12 @@ internal sealed class App : ApplicationContext
         m.Items.Add("选择/更改截图区域…", null, (_, _) => ChooseRegion());
         m.Items.Add("选择/更改保存文件夹…", null, (_, _) => ChooseFolder());
         m.Items.Add("打开保存文件夹", null, (_, _) => OpenFolder());
+        m.Items.Add("自定义快捷键…", null, (_, _) => ChangeHotkey());
+        m.Items.Add("软件使用说明", null, (_, _) => ShowUsage());
         m.Items.Add("软件授权…", null, (_, _) =>
         {
             using var licenseDialog = new LicenseDialog();
             licenseDialog.ShowDialog();
-        });
-        m.Items.Add("复制本机授权机器码", null, (_, _) =>
-        {
-            Clipboard.SetText(LicenseManager.GetMachineCode());
-            MessageBox.Show("机器码已复制。", "ezScreenShot", MessageBoxButtons.OK, MessageBoxIcon.Information);
         });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("退出", null, (_, _) => ExitThread());
@@ -106,6 +103,39 @@ internal sealed class App : ApplicationContext
         if (!folder) msg += "\n请右键托盘图标选择保存目录。";
         if (!region) msg += "\n请右键托盘图标选择截图区域。";
         tray.ShowBalloonTip(3500, "ezScreenShot 已启动", msg, ToolTipIcon.Info);
+    }
+
+    void ShowUsage()
+    {
+        MessageBox.Show(
+            $"截图：{s.HotkeyDisplay}\\r\\n" +
+            "重新选择截图区域：右击托盘图标 → 选择/更改截图区域\\r\\n" +
+            "更改保存目录：右击托盘图标 → 选择/更改保存文件夹\\r\\n" +
+            "修改快捷键：右击托盘图标 → 自定义快捷键\\r\\n" +
+            "保存截图：输入文件名后按回车；同名文件自动覆盖。",
+            "ezScreenShot 使用说明", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    void ChangeHotkey()
+    {
+        using var dialog = new HotkeyDialog(s.HotkeyModifiers, s.HotkeyVirtualKey);
+        if (dialog.ShowDialog() != DialogResult.OK) return;
+
+        Native.UnregisterHotKey(hw.Handle, 0xD001);
+        if (!Native.RegisterHotKey(hw.Handle, 0xD001, dialog.Modifiers, dialog.VirtualKey))
+        {
+            Native.RegisterHotKey(hw.Handle, 0xD001, s.HotkeyModifiers, s.HotkeyVirtualKey);
+            MessageBox.Show("这个快捷键无法注册，可能已被其他软件占用。原快捷键保持不变。",
+                "快捷键设置失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        s.HotkeyModifiers = dialog.Modifiers;
+        s.HotkeyVirtualKey = dialog.VirtualKey;
+        s.HotkeyDisplay = dialog.DisplayText;
+        s.Save();
+        MessageBox.Show($"快捷键已更新：{s.HotkeyDisplay}", "ezScreenShot",
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     bool EnsureFolder()
@@ -221,6 +251,73 @@ internal sealed class App : ApplicationContext
         tray.Visible = false;
         tray.Dispose();
         base.ExitThreadCore();
+    }
+}
+
+internal sealed class HotkeyDialog : Form
+{
+    readonly TextBox capture = new();
+    uint modifiers;
+    uint virtualKey;
+    public uint Modifiers => modifiers;
+    public uint VirtualKey => virtualKey;
+    public string DisplayText { get; private set; } = "";
+
+    public HotkeyDialog(uint currentModifiers, uint currentVirtualKey)
+    {
+        Text = "自定义截图快捷键";
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ClientSize = new Size(390, 155);
+        Font = new Font("Microsoft YaHei UI", 9F);
+        Controls.Add(new Label { Text = "点击下方输入框，然后按下新的组合键：", AutoSize = true, Location = new Point(18, 16) });
+        capture.Location = new Point(18, 45);
+        capture.Size = new Size(350, 30);
+        capture.ReadOnly = true;
+        capture.Text = Format(currentModifiers, currentVirtualKey);
+        Controls.Add(capture);
+        var save = new Button { Text = "保存", Location = new Point(205, 103), Size = new Size(75, 30) };
+        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Location = new Point(292, 103), Size = new Size(75, 30) };
+        Controls.Add(save); Controls.Add(cancel);
+        AcceptButton = save; CancelButton = cancel;
+        save.Click += (_, _) =>
+        {
+            if (virtualKey == 0 || (modifiers & 0x0F) == 0)
+            {
+                MessageBox.Show("请设置至少包含 Ctrl、Alt、Shift 或 Win 的组合快捷键。");
+                return;
+            }
+            DisplayText = Format(modifiers, virtualKey);
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        capture.KeyDown += (_, e) =>
+        {
+            e.SuppressKeyPress = true;
+            e.Handled = true;
+            if (e.KeyCode == Keys.ControlKey || e.KeyCode == Keys.ShiftKey ||
+                e.KeyCode == Keys.Menu || e.KeyCode == Keys.LWin || e.KeyCode == Keys.RWin) return;
+            modifiers = 0;
+            if (e.Control) modifiers |= 2;
+            if (e.Shift) modifiers |= 4;
+            if (e.Alt) modifiers |= 1;
+            virtualKey = (uint)e.KeyCode;
+            capture.Text = Format(modifiers, virtualKey);
+        };
+        Shown += (_, _) => { capture.Focus(); capture.SelectAll(); };
+    }
+
+    static string Format(uint mods, uint key)
+    {
+        var parts = new List<string>();
+        if ((mods & 2) != 0) parts.Add("Ctrl");
+        if ((mods & 1) != 0) parts.Add("Alt");
+        if ((mods & 4) != 0) parts.Add("Shift");
+        if ((mods & 8) != 0) parts.Add("Win");
+        parts.Add(((Keys)key).ToString());
+        return string.Join(" + ", parts);
     }
 }
 
