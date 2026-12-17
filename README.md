@@ -42,13 +42,7 @@
 
 不会上传 Actions Artifacts，也不会自动由 push/tag 触发构建。工作流采用 Windows x64、.NET 8、自包含压缩单文件发布；用户无需单独安装 .NET 8。
 
-## 授权
 
-使用 Ed25519 验证授权。程序内置公钥：
-
-```text
-MCowBQYDK2VwAyEABLHkBjACjcxTjOw2P6yQUuTOau4hTVzp6/1NgtH9he4=
-```
 
 授权绑定本机机器码。授权 JSON 由配套离线签发工具生成；私钥绝不可放入本仓库或交给最终用户。签名字段规则必须与配套授权管理器保持一致。
 
