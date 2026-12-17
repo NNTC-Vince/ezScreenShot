@@ -33,7 +33,7 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG.Trim()
           if ($tag -notmatch '^v[0-9A-Za-z._-]+$') {
-            throw "版本号格式不正确，请使用例如 v11.1.0"
+            throw "版本号格式不正确，请使用例如 v11.2.0"
           }
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
           "SOURCE_COMMIT=$env:GITHUB_SHA" | Out-File -FilePath $env:GITHUB_ENV -Append
