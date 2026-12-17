@@ -1,46 +1,68 @@
-name: Build Windows screenshot tool
+name: Build ezScreenShot and publish Release
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ "main", "master" ]
-    tags: [ "v*" ]
+    inputs:
+      release_tag:
+        description: "Release 版本号，例如 v1.0.0"
+        required: true
+        type: string
+      release_name:
+        description: "Release 标题（可选，留空则使用版本号）"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  build-and-release:
     runs-on: windows-latest
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
-      - name: Setup .NET
+
+      - name: Validate release version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $tag = $env:RELEASE_TAG.Trim()
+          if ($tag -notmatch '^v[0-9A-Za-z._-]+$') {
+            throw "版本号格式不正确，请使用例如 v1.0.0"
+          }
+
+      - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Publish compressed self-contained single-file app
-        run: >-
-          dotnet publish ezScreenShot.csproj
-          -c Release
-          -r win-x64
-          --self-contained true
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:EnableCompressionInSingleFile=true
-          -p:DebugType=None
-          -p:DebugSymbols=false
-          -o publish
-      - name: Show publish output
+
+      - name: Publish Windows x64 single-file EXE
         shell: pwsh
         run: |
-          Get-ChildItem publish -File | Select-Object Name, Length
-      - name: Package
-        run: Compress-Archive -Path publish/* -DestinationPath ezScreenShot-Windows-x64.zip
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ezScreenShot-Windows-x64
-          path: ezScreenShot-Windows-x64.zip
-      - name: Create Release
-        if: startsWith(github.ref, 'refs/tags/v')
+          dotnet publish ezScreenShot.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o publish
+
+          if (-not (Test-Path "publish/ezScreenShot.exe")) {
+            throw "构建失败：没有找到 publish/ezScreenShot.exe"
+          }
+          Get-Item "publish/ezScreenShot.exe" | Select-Object Name, Length
+
+      - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ezScreenShot-Windows-x64.zip
+          tag_name: ${{ inputs.release_tag }}
+          name: ${{ inputs.release_name != '' && inputs.release_name || inputs.release_tag }}
+          target_commitish: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: publish/ezScreenShot.exe
+          fail_on_unmatched_files: true
